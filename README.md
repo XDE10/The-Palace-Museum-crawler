@@ -28,6 +28,8 @@ py -m venv .venv
 
 Windows 使用 `.\.venv\Scripts\python.exe -m palace_museum_crawler`。原有的 `process_crawler.py` 启动方式仍兼容。采集命令会遍历网站目录中的类别和分页，运行时间及请求量由网站内容决定；请先遵守故宫博物院网站条款，避免不必要或高频请求。新采集的 CSV 写入仓库根目录下的 `output/`，该目录为本地产物，不纳入版本控制。
 
+每个文物类别都独立限制分页数、文物数、请求数、运行时间和输出文件大小。可通过 `PALACE_CRAWLER_MAX_PAGES`、`PALACE_CRAWLER_MAX_ARTIFACTS`、`PALACE_CRAWLER_MAX_REQUESTS`、`PALACE_CRAWLER_MAX_ELAPSED_SECONDS` 和 `PALACE_CRAWLER_MAX_OUTPUT_BYTES` 调整限制。达到限制或网站分页重复时，程序会明确报告采集未完成并停止，避免重复请求和 CSV 持续增长。
+
 ## 数据与限制
 
 仓库不附带藏品数据快照。新采集结果未经独立校验，不应视为完整目录或当前官方统计。
@@ -75,6 +77,8 @@ Run the full online crawl:
 ```
 
 On Windows, run `.\.venv\Scripts\python.exe -m palace_museum_crawler`. The original `process_crawler.py` command remains compatible. The command traverses the catalogue categories and pages; runtime and request volume depend on the site's content. Follow the Palace Museum website's terms and avoid unnecessary or high-frequency requests. New CSV files are written to `output/` at the repository root; this local output directory is not tracked by Git.
+
+Each artifact category has independent limits for pages, artifacts, requests, elapsed time, and output-file bytes. Configure them with `PALACE_CRAWLER_MAX_PAGES`, `PALACE_CRAWLER_MAX_ARTIFACTS`, `PALACE_CRAWLER_MAX_REQUESTS`, `PALACE_CRAWLER_MAX_ELAPSED_SECONDS`, and `PALACE_CRAWLER_MAX_OUTPUT_BYTES`. Reaching a limit or encountering repeated pagination reports an incomplete crawl and stops further work, preventing repeated requests and unbounded CSV growth.
 
 ## Data and limitations
 

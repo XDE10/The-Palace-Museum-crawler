@@ -7,10 +7,10 @@ from bs4 import BeautifulSoup
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
-from artifact_types import type_mapping
-from artifact_data_manager import extract_table_info
-from errors import ArtifactIntroError
-import csv_writer
+from .artifact_types import type_mapping
+from .artifact_data_manager import extract_table_info
+from .errors import ArtifactIntroError
+from . import csv_writer
 
 error_messages = []  # 在全局变量中记录错误信息
 global_driver = None  # 全局变量 driver

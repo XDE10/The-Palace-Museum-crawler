@@ -1,7 +1,7 @@
 import csv
 from pathlib import Path
 
-from artifact_types import class_mapping
+from .artifact_types import class_mapping
 
 
 def append_artifact(output_folder, artifact):

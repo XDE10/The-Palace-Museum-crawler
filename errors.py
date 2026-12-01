@@ -1,7 +1,3 @@
-import logging
-
-logging.basicConfig(filename='error_log.txt', level=logging.ERROR, format='%(asctime)s [%(levelname)s]: %(message)s', encoding='utf-8')
-
 class ImageLinkError(Exception):
     """图片链接获取失败异常。"""
     pass

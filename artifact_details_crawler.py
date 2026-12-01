@@ -1,15 +1,16 @@
-import re, time, logging, traceback, sys
+import re
+import time
+import logging
+from urllib.parse import urljoin
+
 from bs4 import BeautifulSoup
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
-from artifact_types import *
-from artifact_data_manager import *
-from errors import *
-import csv_writer, excel_append
-import logging
-
-logging.basicConfig(filename='error_log.txt', level=logging.ERROR, format='%(asctime)s [%(levelname)s]: %(message)s', encoding='utf-8')
+from artifact_types import type_mapping
+from artifact_data_manager import extract_table_info
+from errors import ArtifactIntroError
+import csv_writer
 
 error_messages = []  # 在全局变量中记录错误信息
 global_driver = None  # 全局变量 driver
@@ -43,27 +44,20 @@ def process_table(parent_div):
 
 def process_artifact_row(row, page, line_num):
     link = row.find("a", href=re.compile(r'/(collection|explore|ancient)/.+?/\d+'))
+    if link is None:
+        raise ValueError('Artifact row is missing its detail-page link')
     href = link["href"]
-    intro_url = "http://www.dpm.org.cn" + href
+    intro_url = urljoin('https://www.dpm.org.cn', href)
 
-    # 记录当前窗口句柄
     current_window_handle = global_driver.current_window_handle
-
-    # 打开新标签页
     open_new_tab()
-    global_driver.get(intro_url)
-
-    # 等待页面加载完成
-    time.sleep(5)
-
-    # 进一步提取信息，创建文物对象等
-    process_artifact_details(row, page, line_num)
-
-    # 关闭当前标签页
-    global_driver.close()
-
-    # 切换回到原来的窗口句柄
-    global_driver.switch_to.window(current_window_handle)
+    try:
+        global_driver.get(intro_url)
+        time.sleep(5)
+        process_artifact_details(row, page, line_num)
+    finally:
+        global_driver.close()
+        global_driver.switch_to.window(current_window_handle)
 
 
 def process_artifact_details(row, page, line_num):
@@ -73,7 +67,7 @@ def process_artifact_details(row, page, line_num):
     global ancient_num
 
     artifact_html = global_driver.page_source
-    artifact_soup = BeautifulSoup(artifact_html, "html.parser") 
+    artifact_soup = BeautifulSoup(artifact_html, "html.parser")
 
     artifact_total_num += 1
     artifact_num += 1
@@ -89,26 +83,25 @@ def process_artifact_details(row, page, line_num):
                 error_message = (
                     f'文物简介未找到——'
                     f'{artifact_total_num} - {type_mapping[current_artifact_type]}'
-                    f'-{ancient_text + "-" if current_artifact_type == Ancients else ""}第 {artifact_num} 件文物-'
+                    f'-{ancient_text + "-" if current_artifact_type == "ancients" else ""}第 {artifact_num} 件文物-'
                     f'第 {page} 页第 {line_num} 行'
                     '\n\n' + '-'*80 + '\n'
-                )  
+                )
                 raise ArtifactIntroError(error_message)
         except ArtifactIntroError as e:
             # 在发生异常时的处理逻辑
             logging.error(f"以下文物在获取文物简介时发生异常", exc_info=True)
             print(f"以下文物在获取文物简介时发生异常:")
             info_text  = '文物简介异常'
-        
+
 
         artifact = extract_table_info(row, current_artifact_type, info_text, artifact_total_num, artifact_num, page, line_num)
 
-        # 把值导入古籍的分类属性 
+        # 把值导入古籍的分类属性
         if ancient_text:
             artifact.update_info("分类", ancient_text)
 
-        # excel_append.main(artifact_instances)
-        # csv_writer.create_csv_files('output_csv', artifact_instances)
+        csv_writer.append_artifact('crawled_csv', artifact)
 
         if current_artifact_type != 'ancients':
             print(f'{artifact_total_num} - {type_mapping[current_artifact_type]}-第 {artifact_num} 件文物完成-' + artifact.info['文物名称'])
@@ -149,34 +142,36 @@ def set_global_driver(driver):
 
 def extract_page_number():
     html_content = global_driver.page_source
-    soup = BeautifulSoup(html_content, "html.parser") 
-    
-    # 使用BeautifulSoup解析HTML  
-    soup = BeautifulSoup(html_content, 'html.parser')  
-    
-    # 找到包含页数的<a>标签  
-    current_page_link = soup.find('a', class_='now')  
-    
-    # 提取页数  
+    soup = BeautifulSoup(html_content, 'html.parser')
+
+    current_page_link = soup.find('a', class_='now')
+    if current_page_link is None:
+        raise ValueError('Unable to find the current page number in the listing page')
     page_number = current_page_link.text
-    return page_number 
+    return page_number
 
 
 def click_next_page():
-    try:
-        # 等待下一页按钮出现并可点击
-        wait = WebDriverWait(global_driver, 10)
-        next_page_button = wait.until(EC.element_to_be_clickable((By.XPATH, "//a[@class='next']")))
-        next_page_button.click()
-        
-        # 等待新页面加载完成
-        wait.until(EC.presence_of_element_located((By.CLASS_NAME, 'table1')))
-        time.sleep(5)  # 等待一段时间，确保页面完全加载
+    next_page_buttons = global_driver.find_elements(By.XPATH, "//a[@class='next']")
+    if not next_page_buttons:
+        return False
 
-    except Exception as e:
-        raise e  # 无法点击下一页按钮，直接返回
+    next_page_button = next_page_buttons[0]
+    classes = next_page_button.get_attribute('class') or ''
+    if (
+        not next_page_button.get_attribute('href')
+        or 'disabled' in classes.split()
+        or next_page_button.get_attribute('aria-disabled') == 'true'
+    ):
+        return False
 
-   
+    wait = WebDriverWait(global_driver, 10)
+    wait.until(EC.element_to_be_clickable((By.XPATH, "//a[@class='next']"))).click()
+    wait.until(EC.presence_of_element_located((By.CLASS_NAME, 'table1')))
+    time.sleep(5)
+    return True
+
+
 def jump_to_page(page):
     # 找到搜索框元素
     search_box = global_driver.find_element(By.ID, "text_se")
@@ -199,63 +194,50 @@ def process_ancient_link(link):
     global ancient_text
 
     ancient_text = text_content_list[link_elements.index(link)]
+    current_window_handle = global_driver.current_window_handle
 
-    # 打开新的标签页
     open_new_tab()
+    try:
+        global_driver.get(link)
+        time.sleep(5)
 
-    # 进一步处理链接
-    global_driver.get(link)
-
-    # 等待页面加载完成
-    time.sleep(5)
-
-    while True:
-        list_html = global_driver.page_source
-        list_soup = BeautifulSoup(list_html, "html.parser")
-        parent_div = list_soup.find('div', class_='wrap parentsHtml')
-        page = extract_page_number()
-        print('*'*50 + f'第 25 个文物类型——古籍-{ancient_text}-第 {page} 页' + '*'*50)
-        process_table(parent_div)
-        print('*'*50 + f'第 25 个文物类型——古籍-{ancient_text}-第 {page} 页已完成' + '*'*50 + '\n')
-        try:
-            # 点击下一页按钮
-            click_next_page()
-        except Exception as e:
-            break
+        while True:
+            list_html = global_driver.page_source
+            list_soup = BeautifulSoup(list_html, "html.parser")
+            parent_div = list_soup.find('div', class_='wrap parentsHtml')
+            page = extract_page_number()
+            print('*' * 50 + f'第 25 个文物类型——古籍-{ancient_text}-第 {page} 页' + '*' * 50)
+            process_table(parent_div)
+            print('*' * 50 + f'第 25 个文物类型——古籍-{ancient_text}-第 {page} 页已完成' + '*' * 50 + '\n')
+            if not click_next_page():
+                break
+    finally:
+        global_driver.close()
+        global_driver.switch_to.window(current_window_handle)
 
 
 def main(url, artifact_type_number):
-    global ancient_text
     global current_artifact_type
     global artifact_num
     global ancient_num
     global error_messages
+    global ancient_text
 
     error_messages = []
+    ancient_text = None
 
-    # 获取默认的日志记录器  
-    logger = logging.getLogger()  
-    
-    # 设置日志级别  
-    logger.setLevel(logging.ERROR)  
-    
-    # 屏蔽特定的日志信息  
-    logger.getChild('CONSOLE').setLevel(logging.ERROR)   
-    
     match_artifact = re.search(r'/collection/(.+?)\.html|/explore/(.+?)\.html', url)
+    if match_artifact is None:
+        raise ValueError(f'Unsupported collection URL: {url}')
     current_artifact_type = match_artifact.group(1) or match_artifact.group(2)
+    if current_artifact_type not in type_mapping:
+        raise ValueError(f'Unsupported artifact category: {current_artifact_type}')
 
-    # 获取当前窗口句柄
-    current_window_handle = global_driver.current_window_handle
-
-    # 打开新的标签页
     open_new_tab()
 
-    # 在新标签页中打开链接
     global_driver.get(url)
-    
-    # 等待页面加载    
-    time.sleep(5) 
+
+    time.sleep(5)
 
     if current_artifact_type != 'ancients':
         while True:
@@ -266,11 +248,9 @@ def main(url, artifact_type_number):
             print('*'*50 + f'第 {artifact_type_number} 个文物类型——{type_mapping[current_artifact_type]}-第 {page} 页' + '*'*50 )
             parent_div = soup.find('div', class_='wrap parentsHtml')
             process_table(parent_div)
-            
+
             print('*'*50 + f'第 {artifact_type_number} 个文物类型——{type_mapping[current_artifact_type]}-第 {page} 页已完成' + '*'*50 + '\n')
-            try:
-                click_next_page()
-            except Exception as e:
+            if not click_next_page():
                 print(f'第 {artifact_type_number} 个文物类型——{type_mapping[current_artifact_type]}已全部完成——总数 {artifact_num}')
                 break
     else:
@@ -281,8 +261,8 @@ def main(url, artifact_type_number):
         global text_content_list, link_elements
         links = text_div.find_elements(By.TAG_NAME, 'a')
         text_content_list = [link.text for link in links]
-    
-        link_elements = [link.get_attribute('href') for link in text_div.find_elements(By.TAG_NAME, 'a')]  
+
+        link_elements = [link.get_attribute('href') for link in text_div.find_elements(By.TAG_NAME, 'a')]
 
         ancient_page = 0
         for link in link_elements:
@@ -293,7 +273,3 @@ def main(url, artifact_type_number):
         print(f'第 {artifact_type_number} 个文物类型——{type_mapping[current_artifact_type]}已全部完成——总数 {artifact_num}' + '\n')
 
     artifact_num = 0
-
-
-if __name__ == "__main__":
-    main()

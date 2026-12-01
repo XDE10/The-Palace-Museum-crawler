@@ -2,7 +2,7 @@ class Artifact:
     def __init__(self, artifact_type):
         self.artifact_type = artifact_type
         self.info = {"文物名称": "", "时代": "", "图片链接": ""}
-        
+
     def update_info(self, name, value):
         self.info[name] = value
 
@@ -104,8 +104,8 @@ class Embroiders(Artifact):
 class Studies(Artifact):
     def __init__(self):
         super().__init__("文房用品")
-        self.info["分类"] = ""    
-        self.info["文物简介"] = ""    
+        self.info["分类"] = ""
+        self.info["文物简介"] = ""
 
 
 class Gears(Artifact):
@@ -177,7 +177,7 @@ class Foreigns(Artifact):
         self.info["产地"] = ""
         self.info["文物简介"] = ""
 
-    
+
 class Buildings(Artifact):
     def __init__(self):
         super().__init__("建筑")
@@ -238,6 +238,7 @@ type_mapping = {
     "studies": "文房用品",
     "gears": "家具",
     "clocks": "钟表仪器",
+    "glasses": "玻璃器",
     "glasses": "玻璃器",
     "bamboos": "竹木牙角匏",
     "religions": "宫廷宗教",

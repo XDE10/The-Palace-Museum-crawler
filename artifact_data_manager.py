@@ -1,23 +1,20 @@
-import re, traceback
-from errors import *
-from artifact_types import *
+import re
 import logging
-from errors import *
+from urllib.parse import urljoin
 
-logging.basicConfig(filename='error_log.txt', level=logging.ERROR, format='%(asctime)s [%(levelname)s]: %(message)s', encoding='utf-8')
+from errors import ImageLinkError
+from artifact_types import class_mapping, type_mapping
 
 def extract_table_info(row, artifact_type, info_text, artifact_total_num, artifact_num, page, line_num):
     # 创建文物对象
     columns = row.find_all('td')
-    if artifact_type in class_mapping:
-        artifact = class_mapping[artifact_type]()
-        
-        # 设置对象属性
-        artifact.update_info("文物名称", columns[0].text.strip())
-        artifact.update_info("时代", columns[1].text.strip() or "未知")
-        artifact.update_info("文物简介", info_text)
-    else:
-        print('该文物类型不存在')
+    if artifact_type not in class_mapping:
+        raise ValueError(f'Unsupported artifact type: {artifact_type}')
+
+    artifact = class_mapping[artifact_type]()
+    artifact.update_info("文物名称", columns[0].text.strip())
+    artifact.update_info("时代", columns[1].text.strip() or "未知")
+    artifact.update_info("文物简介", info_text)
 
     # 获取图片链接
     try:
@@ -32,10 +29,7 @@ def extract_table_info(row, artifact_type, info_text, artifact_total_num, artifa
             )
             raise ImageLinkError(error_message)
 
-        if 'http' in img_link or 'https' in img_link:
-            image_source = img_link["src"]
-        else:
-            image_source = 'http://www.dpm.org.cn' + img_link["src"]
+        image_source = urljoin('https://www.dpm.org.cn', img_link['src'])
 
     except ImageLinkError as e:
         # 在发生异常时的处理逻辑

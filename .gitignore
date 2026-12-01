@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+error_log.txt
+processed_artifacts.txt
+*.xlsx
+/crawled_csv/

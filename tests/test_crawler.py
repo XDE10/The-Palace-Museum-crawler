@@ -72,7 +72,7 @@ class ArtifactProcessingTests(unittest.TestCase):
                 ):
                     artifact_details_crawler.process_artifact_details(row, 1, 1)
 
-                output_path = Path(temp_dir) / 'crawled_csv' / 'ceramics.csv'
+                output_path = Path(temp_dir) / 'output' / 'ceramics.csv'
                 with output_path.open(newline='', encoding='utf-8') as output_file:
                     rows = list(csv.reader(output_file))
 

@@ -26,11 +26,11 @@ py -m venv .venv
 .venv/bin/python -m palace_museum_crawler
 ```
 
-Windows 使用 `.\.venv\Scripts\python.exe -m palace_museum_crawler`。原有的 `process_crawler.py` 启动方式仍兼容。采集命令会遍历网站目录中的类别和分页，运行时间及请求量由网站内容决定；请先遵守故宫博物院网站条款，避免不必要或高频请求。新采集的 CSV 写入仓库根目录下的 `crawled_csv/`，不会覆盖随仓库提供的旧数据快照。
+Windows 使用 `.\.venv\Scripts\python.exe -m palace_museum_crawler`。原有的 `process_crawler.py` 启动方式仍兼容。采集命令会遍历网站目录中的类别和分页，运行时间及请求量由网站内容决定；请先遵守故宫博物院网站条款，避免不必要或高频请求。新采集的 CSV 写入仓库根目录下的 `output/`，该目录为本地产物，不纳入版本控制。
 
 ## 数据与限制
 
-仓库中的 `output_csv/` 是已有的历史 CSV 快照，不是本轮重新采集或完整性验收的结果。快照未记录可靠的采集日期，部分文件缺失或含有与表头列数不一致的历史行；请勿将其视为完整目录或当前官方统计。新采集结果也未经独立校验。
+仓库不附带藏品数据快照。新采集结果未经独立校验，不应视为完整目录或当前官方统计。
 
 网页内容及图片归其各自权利人所有。仓库没有声明数据集或代码的开放许可证；使用、复制或再分发前，请自行确认故宫博物院网站条款及相关权利许可。爬虫不下载图片文件，只保存来源页面给出的图片链接。
 
@@ -74,11 +74,11 @@ Run the full online crawl:
 .venv/bin/python -m palace_museum_crawler
 ```
 
-On Windows, run `.\.venv\Scripts\python.exe -m palace_museum_crawler`. The original `process_crawler.py` command remains compatible. The command traverses the catalogue categories and pages; runtime and request volume depend on the site's content. Follow the Palace Museum website's terms and avoid unnecessary or high-frequency requests. New CSV files are written to `crawled_csv/` at the repository root; the existing snapshot is not overwritten.
+On Windows, run `.\.venv\Scripts\python.exe -m palace_museum_crawler`. The original `process_crawler.py` command remains compatible. The command traverses the catalogue categories and pages; runtime and request volume depend on the site's content. Follow the Palace Museum website's terms and avoid unnecessary or high-frequency requests. New CSV files are written to `output/` at the repository root; this local output directory is not tracked by Git.
 
 ## Data and limitations
 
-The committed `output_csv/` files are historical snapshots, not a fresh crawl or a verified complete dataset. They have no reliable collection date, and some files are missing or contain historical rows whose column counts do not match the header. Do not treat them as a complete catalogue or current official statistics. Newly crawled output is not independently verified either.
+No collection data snapshots are included in the repository. Newly crawled output is not independently verified and should not be treated as a complete catalogue or current official statistics.
 
 Web content and images belong to their respective rights holders. This repository does not declare an open license for its code or dataset. Confirm the Palace Museum website's terms and applicable rights before using, copying, or redistributing material. The crawler does not download image files; it records image links supplied by source pages.
 

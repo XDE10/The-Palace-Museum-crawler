@@ -101,7 +101,7 @@ def process_artifact_details(row, page, line_num):
         if ancient_text:
             artifact.update_info("分类", ancient_text)
 
-        csv_writer.append_artifact('crawled_csv', artifact)
+        csv_writer.append_artifact('output', artifact)
 
         if current_artifact_type != 'ancients':
             print(f'{artifact_total_num} - {type_mapping[current_artifact_type]}-第 {artifact_num} 件文物完成-' + artifact.info['文物名称'])

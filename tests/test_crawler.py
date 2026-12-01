@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from bs4 import BeautifulSoup
 
@@ -17,6 +17,7 @@ from palace_museum_crawler import (
 )
 from palace_museum_crawler import cli as crawler_cli
 from palace_museum_crawler.artifact_types import class_mapping, type_mapping
+from palace_museum_crawler.errors import IncompleteCrawlError
 
 
 class UrlPolicyTests(unittest.TestCase):
@@ -173,8 +174,38 @@ class CsvWriterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unsupported artifact type'):
                 csv_writer.append_artifact(temp_dir, object())
 
+    def test_output_limit_rejects_row_without_growing_file(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            first = class_mapping['ceramics']()
+            first.update_info('文物名称', '器物一')
+            output_path = csv_writer.append_artifact(temp_dir, first)
+            original_output = output_path.read_bytes()
+
+            second = class_mapping['ceramics']()
+            second.update_info('文物名称', '器物二')
+            with self.assertRaisesRegex(IncompleteCrawlError, 'output byte limit'):
+                csv_writer.append_artifact(
+                    temp_dir,
+                    second,
+                    max_output_bytes=len(original_output),
+                )
+
+            self.assertEqual(output_path.read_bytes(), original_output)
+
 
 class ArtifactProcessingTests(unittest.TestCase):
+    @staticmethod
+    def limits(**overrides):
+        values = {
+            'max_pages': 10,
+            'max_artifacts': 10,
+            'max_requests': 10,
+            'max_elapsed_seconds': 10,
+            'max_output_bytes': 10_000,
+        }
+        values.update(overrides)
+        return artifact_details_crawler.CrawlLimits(**values)
+
     def test_detail_row_is_parsed_and_written_to_csv(self):
         row = BeautifulSoup(
             '<tr><td>器物</td><td>清</td><td>分类</td><td>窑口</td>'
@@ -262,6 +293,102 @@ class ArtifactProcessingTests(unittest.TestCase):
             self.assertFalse(artifact_details_crawler.click_next_page())
         finally:
             artifact_details_crawler.set_global_driver(old_driver)
+
+    def test_listing_cycle_is_rejected_before_reprocessing(self):
+        budget = artifact_details_crawler.CrawlBudget(
+            self.limits(), clock=lambda: 0
+        )
+        first_page = ('https://example.test/ceramics', '1', ('artifact-1',))
+        second_page = ('https://example.test/ceramics', '2', ('artifact-2',))
+
+        budget.start_page(first_page)
+        budget.start_page(second_page)
+        with self.assertRaisesRegex(IncompleteCrawlError, 'already processed'):
+            budget.start_page(first_page)
+
+        self.assertEqual(budget.pages, 2)
+
+    def test_non_progressing_next_link_is_rejected(self):
+        page_source = (
+            '<a class="now">1</a><div class="wrap parentsHtml">'
+            '<div class="table1"><a href="/collection/ceramics/1">item</a>'
+            '</div></div>'
+        )
+        next_button = Mock()
+        next_button.get_attribute.side_effect = lambda attribute: {
+            'aria-disabled': 'false',
+            'class': 'next',
+            'href': 'https://www.dpm.org.cn/explore/ceramics.html?page=1',
+        }.get(attribute)
+        driver = type('Driver', (), {
+            'current_url': 'https://www.dpm.org.cn/explore/ceramics.html?page=1',
+            'find_elements': lambda *_args: [next_button],
+            'page_source': page_source,
+        })()
+        wait = Mock()
+        wait.until.side_effect = [next_button, artifact_details_crawler.TimeoutException()]
+        budget = artifact_details_crawler.CrawlBudget(
+            self.limits(), clock=lambda: 0
+        )
+        old_driver = artifact_details_crawler.global_driver
+        artifact_details_crawler.set_global_driver(driver)
+
+        try:
+            with (
+                patch(
+                    'palace_museum_crawler.artifact_details_crawler.WebDriverWait',
+                    return_value=wait,
+                ),
+                self.assertRaisesRegex(IncompleteCrawlError, 'did not change'),
+            ):
+                artifact_details_crawler.click_next_page(budget)
+
+            self.assertEqual(budget.requests, 1)
+            next_button.click.assert_called_once_with()
+        finally:
+            artifact_details_crawler.set_global_driver(old_driver)
+
+    def test_distinct_listing_pages_remain_allowed(self):
+        budget = artifact_details_crawler.CrawlBudget(
+            self.limits(), clock=lambda: 0
+        )
+
+        budget.start_page(('https://example.test/ceramics', '1', ('artifact-1',)))
+        budget.start_page(('https://example.test/ceramics', '2', ('artifact-2',)))
+
+        self.assertEqual(budget.pages, 2)
+
+    def test_work_limits_stop_before_excess_work(self):
+        limits = self.limits(max_pages=1, max_artifacts=1, max_requests=1)
+
+        page_budget = artifact_details_crawler.CrawlBudget(limits, clock=lambda: 0)
+        page_budget.start_page(('category', '1', ('artifact-1',)))
+        with self.assertRaisesRegex(IncompleteCrawlError, 'page limit'):
+            page_budget.start_page(('category', '2', ('artifact-2',)))
+
+        artifact_budget = artifact_details_crawler.CrawlBudget(
+            limits, clock=lambda: 0
+        )
+        artifact_budget.consume_artifact()
+        with self.assertRaisesRegex(IncompleteCrawlError, 'artifact limit'):
+            artifact_budget.consume_artifact()
+
+        request_budget = artifact_details_crawler.CrawlBudget(
+            limits, clock=lambda: 0
+        )
+        request_budget.consume_request()
+        with self.assertRaisesRegex(IncompleteCrawlError, 'request limit'):
+            request_budget.consume_request()
+
+    def test_elapsed_limit_stops_further_work(self):
+        clock_values = iter((0, 11))
+        budget = artifact_details_crawler.CrawlBudget(
+            self.limits(max_elapsed_seconds=10),
+            clock=lambda: next(clock_values),
+        )
+
+        with self.assertRaisesRegex(IncompleteCrawlError, 'elapsed time limit'):
+            budget.consume_request()
 
     def test_detail_tab_is_closed_when_page_load_fails(self):
         class FakeSwitchTo:

@@ -9,6 +9,7 @@ from selenium.webdriver.chrome.options import Options
 
 from . import artifact_details_crawler
 from .artifact_types import type_mapping
+from .errors import IncompleteCrawlError
 from .url_policy import (
     PalaceMuseumEgressProxy,
     navigate_to_palace_url,
@@ -76,6 +77,10 @@ def main():
         except TimeoutError:
             logging.error('网页超时错误\n\n' + '-' * 80 + '\n')
             print('网页超时错误')
+            sys.exit(1)
+        except IncompleteCrawlError as error:
+            logging.error('%s\n\n%s\n', error, '-' * 80)
+            print(str(error))
             sys.exit(1)
         finally:
             driver.quit()

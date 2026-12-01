@@ -34,7 +34,7 @@ Windows 使用 `.\.venv\Scripts\python.exe -m palace_museum_crawler`。原有的
 
 仓库不附带藏品数据快照。新采集结果未经独立校验，不应视为完整目录或当前官方统计。
 
-网页内容及图片归其各自权利人所有。仓库没有声明数据集或代码的开放许可证；使用、复制或再分发前，请自行确认故宫博物院网站条款及相关权利许可。爬虫不下载图片文件，只保存来源页面给出的图片链接。
+本仓库代码采用 [MIT 许可证](LICENSE)。网页内容、抓取数据及图片归其各自权利人所有，不在 MIT 许可范围内；使用、复制或再分发前，请自行确认故宫博物院网站条款及相关权利许可。爬虫不下载图片文件，只保存来源页面给出的图片链接。
 
 ## 开发
 
@@ -84,7 +84,7 @@ Each artifact category has independent limits for pages, artifacts, requests, el
 
 No collection data snapshots are included in the repository. Newly crawled output is not independently verified and should not be treated as a complete catalogue or current official statistics.
 
-Web content and images belong to their respective rights holders. This repository does not declare an open license for its code or dataset. Confirm the Palace Museum website's terms and applicable rights before using, copying, or redistributing material. The crawler does not download image files; it records image links supplied by source pages.
+Repository code is licensed under the [MIT License](LICENSE). Web content, crawled data, and images belong to their respective rights holders and are not covered by the MIT License. Confirm the Palace Museum website's terms and applicable rights before using, copying, or redistributing material. The crawler does not download image files; it records image links supplied by source pages.
 
 ## Development
 

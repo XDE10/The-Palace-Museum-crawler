@@ -9,9 +9,105 @@ from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 
-from palace_museum_crawler import artifact_data_manager, artifact_details_crawler, csv_writer
+from palace_museum_crawler import (
+    artifact_data_manager,
+    artifact_details_crawler,
+    csv_writer,
+    url_policy,
+)
 from palace_museum_crawler import cli as crawler_cli
 from palace_museum_crawler.artifact_types import class_mapping, type_mapping
+
+
+class UrlPolicyTests(unittest.TestCase):
+    def test_accepts_intended_relative_and_absolute_urls(self):
+        self.assertEqual(
+            url_policy.resolve_palace_url('/collection/ceramics/123.html'),
+            'https://www.dpm.org.cn/collection/ceramics/123.html',
+        )
+        self.assertEqual(
+            url_policy.resolve_palace_url(
+                'https://www.dpm.org.cn:443/explore/ceramics.html?page=2'
+            ),
+            'https://www.dpm.org.cn/explore/ceramics.html?page=2',
+        )
+
+    def test_rejects_urls_outside_the_crawler_origin(self):
+        unsafe_urls = (
+            'http://www.dpm.org.cn/explore/ceramics.html',
+            'https://user@www.dpm.org.cn/explore/ceramics.html',
+            'https://www.dpm.org.cn:444/explore/ceramics.html',
+            'https://www.dpm.org.cn.evil.example/explore/ceramics.html',
+            'https://127.0.0.1/collection/ceramics/123.html',
+            '//169.254.169.254/ancient/books/123.html',
+            'https://www.dpm.org.cn\\@127.0.0.1/collection/ceramics/123.html',
+            ' https://www.dpm.org.cn/explore/ceramics.html',
+            'https://www.dpm.org.cn/explore/%2e%2e/private/status',
+            'https://www.dpm.org.cn/private/status',
+        )
+
+        for unsafe_url in unsafe_urls:
+            with self.subTest(url=unsafe_url):
+                with self.assertRaisesRegex(ValueError, 'Unsafe Palace Museum URL'):
+                    url_policy.resolve_palace_url(unsafe_url)
+
+    def test_proxy_allows_only_the_exact_https_origin(self):
+        self.assertTrue(
+            url_policy._is_allowed_connect_target('www.dpm.org.cn:443')
+        )
+        for target in (
+            'www.dpm.org.cn:80',
+            'www.dpm.org.cn.evil.example:443',
+            '127.0.0.1:443',
+            'user@www.dpm.org.cn:443',
+        ):
+            with self.subTest(target=target):
+                self.assertFalse(url_policy._is_allowed_connect_target(target))
+
+    def test_redirect_destination_is_revalidated(self):
+        class RedirectingDriver:
+            current_url = None
+
+            def get(self, _url):
+                self.current_url = 'https://127.0.0.1/collection/ceramics/123.html'
+
+        with self.assertRaisesRegex(ValueError, 'Unsafe Palace Museum URL'):
+            url_policy.navigate_to_palace_url(
+                RedirectingDriver(), '/collection/ceramics/123.html'
+            )
+
+    def test_proxy_discards_non_public_dns_answers(self):
+        address_results = [
+            (2, 1, 6, '', ('127.0.0.1', 443)),
+            (2, 1, 6, '', ('224.0.0.1', 443)),
+            (2, 1, 6, '', ('93.184.216.34', 443)),
+        ]
+        with patch.object(url_policy.socket, 'getaddrinfo', return_value=address_results):
+            endpoints = url_policy._public_palace_endpoints()
+
+        self.assertEqual(
+            endpoints,
+            [(2, 1, 6, ('93.184.216.34', 443))],
+        )
+
+    def test_chrome_proxy_cannot_bypass_loopback(self):
+        class FakeOptions:
+            def __init__(self):
+                self.arguments = []
+
+            def add_argument(self, argument):
+                self.arguments.append(argument)
+
+        proxy = url_policy.PalaceMuseumEgressProxy()
+        proxy._server = type('Server', (), {'server_address': ('127.0.0.1', 3210)})()
+        options = FakeOptions()
+
+        proxy.configure_chrome(options)
+
+        self.assertIn('--proxy-server=http://127.0.0.1:3210', options.arguments)
+        self.assertIn('--proxy-bypass-list=<-loopback>', options.arguments)
+        self.assertIn('--host-resolver-rules=MAP * ~NOTFOUND', options.arguments)
+        self.assertIn('--disable-quic', options.arguments)
 
 
 class CsvWriterTests(unittest.TestCase):
@@ -140,11 +236,13 @@ class ArtifactProcessingTests(unittest.TestCase):
                 self.window_handles = ['listing']
                 self.switch_to = FakeSwitchTo(self)
                 self.close_count = 0
+                self.requested_url = None
 
             def execute_script(self, _script):
                 self.window_handles.append('detail')
 
-            def get(self, _url):
+            def get(self, url):
+                self.requested_url = url
                 raise RuntimeError('simulated detail-page failure')
 
             def close(self):
@@ -167,6 +265,40 @@ class ArtifactProcessingTests(unittest.TestCase):
 
             self.assertEqual(driver.current_window_handle, 'listing')
             self.assertEqual(driver.close_count, 1)
+            self.assertEqual(driver.window_handles, ['listing'])
+            self.assertEqual(
+                driver.requested_url,
+                'https://www.dpm.org.cn/collection/ceramics/123',
+            )
+        finally:
+            artifact_details_crawler.set_global_driver(old_driver)
+
+    def test_foreign_detail_url_is_rejected_before_navigation(self):
+        class FakeDriver:
+            def __init__(self):
+                self.current_window_handle = 'listing'
+                self.window_handles = ['listing']
+                self.navigation_count = 0
+
+            def execute_script(self, _script):
+                self.navigation_count += 1
+
+            def get(self, _url):
+                self.navigation_count += 1
+
+        driver = FakeDriver()
+        old_driver = artifact_details_crawler.global_driver
+        artifact_details_crawler.set_global_driver(driver)
+        row = BeautifulSoup(
+            '<tr><td><a href="https://127.0.0.1/collection/ceramics/123">'
+            '详情</a></td></tr>',
+            'html.parser',
+        ).tr
+        try:
+            with self.assertRaisesRegex(ValueError, 'Unsafe Palace Museum URL'):
+                artifact_details_crawler.process_artifact_row(row, 1, 1)
+
+            self.assertEqual(driver.navigation_count, 0)
             self.assertEqual(driver.window_handles, ['listing'])
         finally:
             artifact_details_crawler.set_global_driver(old_driver)

@@ -9,11 +9,9 @@ from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 
-import artifact_data_manager
-import artifact_details_crawler
-import csv_writer
-import process_crawler
-from artifact_types import class_mapping, type_mapping
+from palace_museum_crawler import artifact_data_manager, artifact_details_crawler, csv_writer
+from palace_museum_crawler import cli as crawler_cli
+from palace_museum_crawler.artifact_types import class_mapping, type_mapping
 
 
 class CsvWriterTests(unittest.TestCase):
@@ -162,7 +160,7 @@ class ArtifactProcessingTests(unittest.TestCase):
         ).tr
         try:
             with (
-                patch('artifact_details_crawler.time.sleep'),
+                patch('palace_museum_crawler.artifact_details_crawler.time.sleep'),
                 self.assertRaisesRegex(RuntimeError, 'simulated detail-page failure'),
             ):
                 artifact_details_crawler.process_artifact_row(row, 1, 1)
@@ -182,7 +180,11 @@ class EntryPointTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             subprocess.run(
-                [sys.executable, '-c', 'import process_crawler'],
+                [
+                    sys.executable,
+                    '-c',
+                    'import palace_museum_crawler; import process_crawler',
+                ],
                 cwd=temp_dir,
                 env=environment,
                 check=True,
@@ -203,13 +205,15 @@ class EntryPointTests(unittest.TestCase):
 
         driver = FakeDriver()
         with (
-            patch('process_crawler.logging.basicConfig'),
-            patch('process_crawler.webdriver.Chrome', return_value=driver),
-            patch('process_crawler.artifact_details_crawler.set_global_driver'),
-            patch('process_crawler.time.sleep'),
+            patch('palace_museum_crawler.cli.logging.basicConfig'),
+            patch('palace_museum_crawler.cli.webdriver.Chrome', return_value=driver),
+            patch(
+                'palace_museum_crawler.cli.artifact_details_crawler.set_global_driver'
+            ),
+            patch('palace_museum_crawler.cli.time.sleep'),
             self.assertRaisesRegex(RuntimeError, 'simulated startup failure'),
         ):
-            process_crawler.main()
+            crawler_cli.main()
 
         self.assertTrue(driver.quit_called)
 

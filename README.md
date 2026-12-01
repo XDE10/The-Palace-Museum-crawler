@@ -23,10 +23,10 @@ py -m venv .venv
 启动完整在线采集：
 
 ```bash
-.venv/bin/python process_crawler.py
+.venv/bin/python -m palace_museum_crawler
 ```
 
-Windows 使用 `.\.venv\Scripts\python.exe process_crawler.py`。该命令会遍历网站目录中的类别和分页，运行时间及请求量由网站内容决定；请先遵守故宫博物院网站条款，避免不必要或高频请求。新采集的 CSV 写入仓库根目录下的 `crawled_csv/`，不会覆盖随仓库提供的旧数据快照。
+Windows 使用 `.\.venv\Scripts\python.exe -m palace_museum_crawler`。原有的 `process_crawler.py` 启动方式仍兼容。采集命令会遍历网站目录中的类别和分页，运行时间及请求量由网站内容决定；请先遵守故宫博物院网站条款，避免不必要或高频请求。新采集的 CSV 写入仓库根目录下的 `crawled_csv/`，不会覆盖随仓库提供的旧数据快照。
 
 ## 数据与限制
 
@@ -39,8 +39,8 @@ Windows 使用 `.\.venv\Scripts\python.exe process_crawler.py`。该命令会遍
 导入入口不会启动浏览器或访问网络。运行测试和语法检查：
 
 ```bash
-python -m compileall -q .
-python -c "import process_crawler"
+python -m compileall -q palace_museum_crawler process_crawler.py tests
+python -c "import palace_museum_crawler; import process_crawler"
 python -m unittest discover -s tests -v
 ```
 
@@ -71,10 +71,10 @@ py -m venv .venv
 Run the full online crawl:
 
 ```bash
-.venv/bin/python process_crawler.py
+.venv/bin/python -m palace_museum_crawler
 ```
 
-On Windows, run `.\.venv\Scripts\python.exe process_crawler.py`. The command traverses the catalogue categories and pages; runtime and request volume depend on the site's content. Follow the Palace Museum website's terms and avoid unnecessary or high-frequency requests. New CSV files are written to `crawled_csv/` at the repository root; the existing snapshot is not overwritten.
+On Windows, run `.\.venv\Scripts\python.exe -m palace_museum_crawler`. The original `process_crawler.py` command remains compatible. The command traverses the catalogue categories and pages; runtime and request volume depend on the site's content. Follow the Palace Museum website's terms and avoid unnecessary or high-frequency requests. New CSV files are written to `crawled_csv/` at the repository root; the existing snapshot is not overwritten.
 
 ## Data and limitations
 
@@ -87,8 +87,8 @@ Web content and images belong to their respective rights holders. This repositor
 Importing the entry point does not launch a browser or access the network. Run tests and syntax checks with:
 
 ```bash
-python -m compileall -q .
-python -c "import process_crawler"
+python -m compileall -q palace_museum_crawler process_crawler.py tests
+python -c "import palace_museum_crawler; import process_crawler"
 python -m unittest discover -s tests -v
 ```
 

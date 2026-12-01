@@ -2,8 +2,8 @@ import re
 import logging
 from urllib.parse import urljoin
 
-from errors import ImageLinkError
-from artifact_types import class_mapping, type_mapping
+from .errors import ImageLinkError
+from .artifact_types import class_mapping, type_mapping
 
 def extract_table_info(row, artifact_type, info_text, artifact_total_num, artifact_num, page, line_num):
     # 创建文物对象

@@ -1,15 +1,18 @@
 import re
 import time
 import logging
-from urllib.parse import urljoin
+import os
+from dataclasses import dataclass
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
+from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from .artifact_types import type_mapping
 from .artifact_data_manager import extract_table_info
-from .errors import ArtifactIntroError
+from .errors import ArtifactIntroError, IncompleteCrawlError
 from . import csv_writer
 
 error_messages = []  # 在全局变量中记录错误信息
@@ -20,7 +23,104 @@ artifact_num = 0  # 存储单个文物类型的数量
 ancient_text = None  # 存储古籍分类
 ancient_num = 0  # 存储古籍各分类数量
 
-def process_table(parent_div):
+
+@dataclass(frozen=True)
+class CrawlLimits:
+    """Finite work limits applied independently to each artifact category."""
+
+    max_pages: int = 10_000
+    max_artifacts: int = 100_000
+    max_requests: int = 200_000
+    max_elapsed_seconds: float = 7 * 24 * 60 * 60
+    max_output_bytes: int = 1024 * 1024 * 1024
+
+    def __post_init__(self):
+        for field_name in (
+            'max_pages',
+            'max_artifacts',
+            'max_requests',
+            'max_elapsed_seconds',
+            'max_output_bytes',
+        ):
+            if getattr(self, field_name) <= 0:
+                raise ValueError(f'{field_name} must be greater than zero')
+
+    @classmethod
+    def from_environment(cls):
+        """Load operator-configurable limits while retaining safe defaults."""
+        defaults = cls()
+        return cls(
+            max_pages=int(os.environ.get(
+                'PALACE_CRAWLER_MAX_PAGES', defaults.max_pages
+            )),
+            max_artifacts=int(os.environ.get(
+                'PALACE_CRAWLER_MAX_ARTIFACTS', defaults.max_artifacts
+            )),
+            max_requests=int(os.environ.get(
+                'PALACE_CRAWLER_MAX_REQUESTS', defaults.max_requests
+            )),
+            max_elapsed_seconds=float(os.environ.get(
+                'PALACE_CRAWLER_MAX_ELAPSED_SECONDS',
+                defaults.max_elapsed_seconds,
+            )),
+            max_output_bytes=int(os.environ.get(
+                'PALACE_CRAWLER_MAX_OUTPUT_BYTES', defaults.max_output_bytes
+            )),
+        )
+
+
+class CrawlBudget:
+    """Track page identities and resource use for one artifact category."""
+
+    def __init__(self, limits, clock=time.monotonic):
+        self.limits = limits
+        self.clock = clock
+        self.started_at = clock()
+        self.pages = 0
+        self.artifacts = 0
+        self.requests = 0
+        self.seen_page_identities = set()
+
+    def check_elapsed(self):
+        if self.clock() - self.started_at >= self.limits.max_elapsed_seconds:
+            raise IncompleteCrawlError(
+                'Incomplete crawl: elapsed time limit of '
+                f'{self.limits.max_elapsed_seconds} seconds reached'
+            )
+
+    def start_page(self, page_identity):
+        self.check_elapsed()
+        if page_identity in self.seen_page_identities:
+            raise IncompleteCrawlError(
+                'Incomplete crawl: listing page identity was already processed'
+            )
+        if self.pages >= self.limits.max_pages:
+            raise IncompleteCrawlError(
+                f'Incomplete crawl: page limit of {self.limits.max_pages} reached'
+            )
+        self.seen_page_identities.add(page_identity)
+        self.pages += 1
+
+    def consume_artifact(self):
+        self.check_elapsed()
+        if self.artifacts >= self.limits.max_artifacts:
+            raise IncompleteCrawlError(
+                'Incomplete crawl: artifact limit of '
+                f'{self.limits.max_artifacts} reached'
+            )
+        self.artifacts += 1
+
+    def consume_request(self):
+        self.check_elapsed()
+        if self.requests >= self.limits.max_requests:
+            raise IncompleteCrawlError(
+                'Incomplete crawl: request limit of '
+                f'{self.limits.max_requests} reached'
+            )
+        self.requests += 1
+
+
+def process_table(parent_div, crawl_budget=None):
     if parent_div:
         tables = parent_div.find_all('div', class_='table1')
         for table in tables:
@@ -35,32 +135,38 @@ def process_table(parent_div):
                         first_row = False
                         continue
                     line_num += 1
-                    process_artifact_row(row, page, line_num)
+                    process_artifact_row(row, page, line_num, crawl_budget)
             else:
                 print("错误: 无法找到<tbody>标签")
     else:
         print("错误: 无法找到包含文物信息的父级<div>")
 
 
-def process_artifact_row(row, page, line_num):
+def process_artifact_row(row, page, line_num, crawl_budget=None):
     link = row.find("a", href=re.compile(r'/(collection|explore|ancient)/.+?/\d+'))
     if link is None:
         raise ValueError('Artifact row is missing its detail-page link')
     href = link["href"]
     intro_url = urljoin('https://www.dpm.org.cn', href)
 
+    if crawl_budget is not None:
+        crawl_budget.consume_artifact()
+        crawl_budget.consume_request()
+
     current_window_handle = global_driver.current_window_handle
     open_new_tab()
     try:
         global_driver.get(intro_url)
         time.sleep(5)
-        process_artifact_details(row, page, line_num)
+        if crawl_budget is not None:
+            crawl_budget.check_elapsed()
+        process_artifact_details(row, page, line_num, crawl_budget)
     finally:
         global_driver.close()
         global_driver.switch_to.window(current_window_handle)
 
 
-def process_artifact_details(row, page, line_num):
+def process_artifact_details(row, page, line_num, crawl_budget=None):
     global ancient_text
     global artifact_total_num
     global artifact_num
@@ -101,7 +207,15 @@ def process_artifact_details(row, page, line_num):
         if ancient_text:
             artifact.update_info("分类", ancient_text)
 
-        csv_writer.append_artifact('crawled_csv', artifact)
+        if crawl_budget is None:
+            csv_writer.append_artifact('crawled_csv', artifact)
+        else:
+            crawl_budget.check_elapsed()
+            csv_writer.append_artifact(
+                'crawled_csv',
+                artifact,
+                max_output_bytes=crawl_budget.limits.max_output_bytes,
+            )
 
         if current_artifact_type != 'ancients':
             print(f'{artifact_total_num} - {type_mapping[current_artifact_type]}-第 {artifact_num} 件文物完成-' + artifact.info['文物名称'])
@@ -151,7 +265,42 @@ def extract_page_number():
     return page_number
 
 
-def click_next_page():
+def extract_listing_page_identity():
+    """Return a stable identity for the currently displayed listing page."""
+    html_content = global_driver.page_source
+    soup = BeautifulSoup(html_content, 'html.parser')
+    current_page_link = soup.find('a', class_='now')
+    if current_page_link is None:
+        raise ValueError('Unable to find the current page number in the listing page')
+
+    current_url = getattr(global_driver, 'current_url', '')
+    url_parts = urlsplit(current_url)
+    normalized_path = re.sub(r'/+', '/', url_parts.path).rstrip('/') or '/'
+    category_url = urlunsplit((
+        url_parts.scheme.lower(),
+        url_parts.netloc.lower(),
+        normalized_path,
+        '',
+        '',
+    ))
+
+    parent_div = soup.find('div', class_='wrap parentsHtml')
+    artifact_links = ()
+    if parent_div is not None:
+        artifact_links = tuple(
+            urljoin(current_url, link['href'])
+            for link in parent_div.select('div.table1 a[href]')
+            if re.search(r'/(collection|explore|ancient)/.+?/\d+', link['href'])
+        )
+
+    return (
+        category_url,
+        current_page_link.get_text(strip=True),
+        artifact_links,
+    )
+
+
+def click_next_page(crawl_budget=None):
     next_page_buttons = global_driver.find_elements(By.XPATH, "//a[@class='next']")
     if not next_page_buttons:
         return False
@@ -165,11 +314,31 @@ def click_next_page():
     ):
         return False
 
+    previous_page_identity = extract_listing_page_identity()
+    if crawl_budget is not None:
+        crawl_budget.consume_request()
+
     wait = WebDriverWait(global_driver, 10)
     wait.until(EC.element_to_be_clickable((By.XPATH, "//a[@class='next']"))).click()
-    wait.until(EC.presence_of_element_located((By.CLASS_NAME, 'table1')))
+    try:
+        wait.until(
+            lambda _driver: _listing_page_changed(previous_page_identity)
+        )
+    except TimeoutException as exc:
+        raise IncompleteCrawlError(
+            'Incomplete crawl: next link did not change the listing page identity'
+        ) from exc
     time.sleep(5)
+    if crawl_budget is not None:
+        crawl_budget.check_elapsed()
     return True
+
+
+def _listing_page_changed(previous_page_identity):
+    try:
+        return extract_listing_page_identity() != previous_page_identity
+    except ValueError:
+        return False
 
 
 def jump_to_page(page):
@@ -190,7 +359,7 @@ def jump_to_page(page):
     time.sleep(5)
 
 
-def process_ancient_link(link):
+def process_ancient_link(link, crawl_budget):
     global ancient_text
 
     ancient_text = text_content_list[link_elements.index(link)]
@@ -198,25 +367,28 @@ def process_ancient_link(link):
 
     open_new_tab()
     try:
+        crawl_budget.consume_request()
         global_driver.get(link)
         time.sleep(5)
+        crawl_budget.check_elapsed()
 
         while True:
             list_html = global_driver.page_source
             list_soup = BeautifulSoup(list_html, "html.parser")
             parent_div = list_soup.find('div', class_='wrap parentsHtml')
             page = extract_page_number()
+            crawl_budget.start_page(extract_listing_page_identity())
             print('*' * 50 + f'第 25 个文物类型——古籍-{ancient_text}-第 {page} 页' + '*' * 50)
-            process_table(parent_div)
+            process_table(parent_div, crawl_budget)
             print('*' * 50 + f'第 25 个文物类型——古籍-{ancient_text}-第 {page} 页已完成' + '*' * 50 + '\n')
-            if not click_next_page():
+            if not click_next_page(crawl_budget):
                 break
     finally:
         global_driver.close()
         global_driver.switch_to.window(current_window_handle)
 
 
-def main(url, artifact_type_number):
+def main(url, artifact_type_number, limits=None):
     global current_artifact_type
     global artifact_num
     global ancient_num
@@ -233,11 +405,14 @@ def main(url, artifact_type_number):
     if current_artifact_type not in type_mapping:
         raise ValueError(f'Unsupported artifact category: {current_artifact_type}')
 
+    crawl_budget = CrawlBudget(limits or CrawlLimits.from_environment())
     open_new_tab()
 
+    crawl_budget.consume_request()
     global_driver.get(url)
 
     time.sleep(5)
+    crawl_budget.check_elapsed()
 
     if current_artifact_type != 'ancients':
         while True:
@@ -245,12 +420,13 @@ def main(url, artifact_type_number):
             soup = BeautifulSoup(html, "html.parser")
 
             page = extract_page_number()
+            crawl_budget.start_page(extract_listing_page_identity())
             print('*'*50 + f'第 {artifact_type_number} 个文物类型——{type_mapping[current_artifact_type]}-第 {page} 页' + '*'*50 )
             parent_div = soup.find('div', class_='wrap parentsHtml')
-            process_table(parent_div)
+            process_table(parent_div, crawl_budget)
 
             print('*'*50 + f'第 {artifact_type_number} 个文物类型——{type_mapping[current_artifact_type]}-第 {page} 页已完成' + '*'*50 + '\n')
-            if not click_next_page():
+            if not click_next_page(crawl_budget):
                 print(f'第 {artifact_type_number} 个文物类型——{type_mapping[current_artifact_type]}已全部完成——总数 {artifact_num}')
                 break
     else:
@@ -266,7 +442,7 @@ def main(url, artifact_type_number):
 
         ancient_page = 0
         for link in link_elements:
-            process_ancient_link(link)
+            process_ancient_link(link, crawl_budget)
             print(f'古籍-第 {ancient_page+1} 个分类-{text_content_list[ancient_page]}-已完成——总数 {ancient_num}' + '\n')
             ancient_num = 0
             ancient_page += 1

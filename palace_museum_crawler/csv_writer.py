@@ -4,6 +4,16 @@ from pathlib import Path
 from .artifact_types import class_mapping
 
 
+_FORMULA_PREFIXES = ('=', '+', '-', '@')
+
+
+def _sanitize_csv_cell(value):
+    """Keep spreadsheet formula syntax inert while preserving ordinary CSV data."""
+    if isinstance(value, str) and value.lstrip().startswith(_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
 def append_artifact(output_folder, artifact):
     for class_name, class_type in class_mapping.items():
         if isinstance(artifact, class_type):
@@ -16,7 +26,10 @@ def append_artifact(output_folder, artifact):
                 writer = csv.writer(csvfile)
                 if write_header:
                     writer.writerow(attributes)
-                writer.writerow([artifact.info.get(attribute, '') for attribute in attributes])
+                writer.writerow([
+                    _sanitize_csv_cell(artifact.info.get(attribute, ''))
+                    for attribute in attributes
+                ])
             return output_path
 
     raise ValueError(f'Unsupported artifact type: {type(artifact).__name__}')

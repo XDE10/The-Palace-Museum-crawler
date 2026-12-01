@@ -14,6 +14,11 @@ from .artifact_types import type_mapping
 from .artifact_data_manager import extract_table_info
 from .errors import ArtifactIntroError, IncompleteCrawlError
 from . import csv_writer
+from .url_policy import (
+    ensure_current_palace_url,
+    navigate_to_palace_url,
+    resolve_palace_url,
+)
 
 error_messages = []  # 在全局变量中记录错误信息
 global_driver = None  # 全局变量 driver
@@ -147,7 +152,11 @@ def process_artifact_row(row, page, line_num, crawl_budget=None):
     if link is None:
         raise ValueError('Artifact row is missing its detail-page link')
     href = link["href"]
-    intro_url = urljoin('https://www.dpm.org.cn', href)
+    intro_url = resolve_palace_url(href)
+    if re.match(
+        r'^/(collection|explore|ancient)/.+?/\d+', urlsplit(intro_url).path
+    ) is None:
+        raise ValueError(f'Unsupported artifact URL: {href}')
 
     if crawl_budget is not None:
         crawl_budget.consume_artifact()
@@ -156,7 +165,7 @@ def process_artifact_row(row, page, line_num, crawl_budget=None):
     current_window_handle = global_driver.current_window_handle
     open_new_tab()
     try:
-        global_driver.get(intro_url)
+        navigate_to_palace_url(global_driver, intro_url)
         time.sleep(5)
         if crawl_budget is not None:
             crawl_budget.check_elapsed()
@@ -307,12 +316,14 @@ def click_next_page(crawl_budget=None):
 
     next_page_button = next_page_buttons[0]
     classes = next_page_button.get_attribute('class') or ''
+    next_page_url = next_page_button.get_attribute('href')
     if (
-        not next_page_button.get_attribute('href')
+        not next_page_url
         or 'disabled' in classes.split()
         or next_page_button.get_attribute('aria-disabled') == 'true'
     ):
         return False
+    resolve_palace_url(next_page_url)
 
     previous_page_identity = extract_listing_page_identity()
     if crawl_budget is not None:
@@ -328,6 +339,7 @@ def click_next_page(crawl_budget=None):
         raise IncompleteCrawlError(
             'Incomplete crawl: next link did not change the listing page identity'
         ) from exc
+    ensure_current_palace_url(global_driver)
     time.sleep(5)
     if crawl_budget is not None:
         crawl_budget.check_elapsed()
@@ -357,18 +369,20 @@ def jump_to_page(page):
 
     # 等待页面加载
     time.sleep(5)
+    ensure_current_palace_url(global_driver)
 
 
 def process_ancient_link(link, crawl_budget):
     global ancient_text
 
+    approved_link = resolve_palace_url(link)
     ancient_text = text_content_list[link_elements.index(link)]
     current_window_handle = global_driver.current_window_handle
 
     open_new_tab()
     try:
         crawl_budget.consume_request()
-        global_driver.get(link)
+        navigate_to_palace_url(global_driver, approved_link)
         time.sleep(5)
         crawl_budget.check_elapsed()
 
@@ -398,10 +412,13 @@ def main(url, artifact_type_number, limits=None):
     error_messages = []
     ancient_text = None
 
-    match_artifact = re.search(r'/collection/(.+?)\.html|/explore/(.+?)\.html', url)
+    approved_url = resolve_palace_url(url)
+    match_artifact = re.fullmatch(
+        r'/(?:collection|explore)/([^/]+)\.html', urlsplit(approved_url).path
+    )
     if match_artifact is None:
         raise ValueError(f'Unsupported collection URL: {url}')
-    current_artifact_type = match_artifact.group(1) or match_artifact.group(2)
+    current_artifact_type = match_artifact.group(1)
     if current_artifact_type not in type_mapping:
         raise ValueError(f'Unsupported artifact category: {current_artifact_type}')
 
@@ -409,7 +426,7 @@ def main(url, artifact_type_number, limits=None):
     open_new_tab()
 
     crawl_budget.consume_request()
-    global_driver.get(url)
+    navigate_to_palace_url(global_driver, approved_url)
 
     time.sleep(5)
     crawl_budget.check_elapsed()
@@ -438,7 +455,10 @@ def main(url, artifact_type_number, limits=None):
         links = text_div.find_elements(By.TAG_NAME, 'a')
         text_content_list = [link.text for link in links]
 
-        link_elements = [link.get_attribute('href') for link in text_div.find_elements(By.TAG_NAME, 'a')]
+        link_elements = [
+            resolve_palace_url(link.get_attribute('href'))
+            for link in text_div.find_elements(By.TAG_NAME, 'a')
+        ]
 
         ancient_page = 0
         for link in link_elements:

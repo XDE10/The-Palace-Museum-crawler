@@ -6,6 +6,16 @@ from .artifact_types import class_mapping
 from .errors import IncompleteCrawlError
 
 
+_FORMULA_PREFIXES = ('=', '+', '-', '@')
+
+
+def _sanitize_csv_cell(value):
+    """Keep spreadsheet formula syntax inert while preserving ordinary CSV data."""
+    if isinstance(value, str) and value.lstrip().startswith(_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
 def append_artifact(output_folder, artifact, max_output_bytes=None):
     for class_name, class_type in class_mapping.items():
         if isinstance(artifact, class_type):
@@ -18,7 +28,10 @@ def append_artifact(output_folder, artifact, max_output_bytes=None):
             writer = csv.writer(pending_output)
             if write_header:
                 writer.writerow(attributes)
-            writer.writerow([artifact.info.get(attribute, '') for attribute in attributes])
+            writer.writerow([
+                _sanitize_csv_cell(artifact.info.get(attribute, ''))
+                for attribute in attributes
+            ])
             pending_text = pending_output.getvalue()
 
             existing_size = output_path.stat().st_size if output_path.exists() else 0

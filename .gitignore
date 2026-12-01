@@ -3,4 +3,5 @@ __pycache__/
 error_log.txt
 processed_artifacts.txt
 *.xlsx
-/crawled_csv/
+/output/*
+!/output/.gitkeep

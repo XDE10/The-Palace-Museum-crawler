@@ -217,11 +217,11 @@ def process_artifact_details(row, page, line_num, crawl_budget=None):
             artifact.update_info("分类", ancient_text)
 
         if crawl_budget is None:
-            csv_writer.append_artifact('crawled_csv', artifact)
+            csv_writer.append_artifact('output', artifact)
         else:
             crawl_budget.check_elapsed()
             csv_writer.append_artifact(
-                'crawled_csv',
+                'output',
                 artifact,
                 max_output_bytes=crawl_budget.limits.max_output_bytes,
             )
